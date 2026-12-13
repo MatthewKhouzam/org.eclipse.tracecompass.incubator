@@ -11,3 +11,7 @@ workspace/
 # VS Code
 .devcontainer
 .vscode
+
+# Patches and compiled classes
+*.patch
+*.class
