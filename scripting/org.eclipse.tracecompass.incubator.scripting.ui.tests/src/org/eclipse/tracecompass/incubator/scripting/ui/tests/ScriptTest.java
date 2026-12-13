@@ -207,7 +207,7 @@ public class ScriptTest {
 
         // Get the files from the scripting core plugin's documentation folder
         org.eclipse.core.runtime.IPath path = ActivatorTest.getAbsoluteFilePath(SCRIPT_FOLDER);
-        Files.walkFileTree(Paths.get(path.toOSString()), new SimpleFileVisitor<Path>() {
+        Files.walkFileTree(Paths.get(path.toOSString()), new SimpleFileVisitor<@NonNull Path>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
                 // Add the file if it has the correct extension

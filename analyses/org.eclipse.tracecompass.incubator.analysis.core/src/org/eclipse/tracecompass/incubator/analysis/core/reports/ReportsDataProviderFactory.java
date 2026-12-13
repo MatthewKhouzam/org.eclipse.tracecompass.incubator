@@ -611,7 +611,7 @@ public class ReportsDataProviderFactory implements IDataProviderFactory, ITmfDat
         if (file.exists()) {
             try {
                 java.nio.file.Path path = file.toPath();
-                Files.walkFileTree(path, new SimpleFileVisitor<java.nio.file.Path>() {
+                Files.walkFileTree(path, new SimpleFileVisitor<java.nio.file.@NonNull Path>() {
                     @Override
                     public FileVisitResult visitFile(java.nio.file.Path f, BasicFileAttributes attrs) throws IOException {
                         Files.delete(f);
