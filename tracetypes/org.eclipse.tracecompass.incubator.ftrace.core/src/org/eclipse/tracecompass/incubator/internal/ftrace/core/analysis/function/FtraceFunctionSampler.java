@@ -30,10 +30,20 @@ import java.util.Map;
  */
 public final class FtraceFunctionSampler {
 
-    private final Map<Long, List<String>> fStacks = new HashMap<>();
+    private static final class Frame {
+        private final Object fKey;
+        private final String fName;
+
+        private Frame(Object key, String name) {
+            fKey = key;
+            fName = name;
+        }
+    }
+
+    private final Map<Long, List<Frame>> fStacks = new HashMap<>();
 
     /**
-     * Add a sample for a thread
+     * Add a sample for a thread, the functions are identified by their name
      *
      * @param tid
      *            The thread id
@@ -47,10 +57,40 @@ public final class FtraceFunctionSampler {
      * @return The number of functions to pop from the stack of the thread
      */
     public int sample(long tid, String caller, String callee, List<String> pushed) {
-        pushed.clear();
-        List<String> stack = fStacks.computeIfAbsent(tid, k -> new ArrayList<>());
+        return sample(tid, caller, caller, callee, callee, pushed);
+    }
 
-        int callerIndex = stack.lastIndexOf(caller);
+    /**
+     * Add a sample for a thread. The frames are matched by identity key, for
+     * example the start address of the symbol, and not by name: different
+     * functions can have the same name. The names are only used for display.
+     *
+     * @param tid
+     *            The thread id
+     * @param callerKey
+     *            The identity of the function that called the function
+     * @param callerName
+     *            The name of the function that called the function
+     * @param calleeKey
+     *            The identity of the function that was called
+     * @param calleeName
+     *            The name of the function that was called
+     * @param pushed
+     *            Output parameter, cleared then filled with the names of the
+     *            functions to push on the stack, once the pops are done
+     * @return The number of functions to pop from the stack of the thread
+     */
+    public int sample(long tid, Object callerKey, String callerName, Object calleeKey, String calleeName, List<String> pushed) {
+        pushed.clear();
+        List<Frame> stack = fStacks.computeIfAbsent(tid, k -> new ArrayList<>());
+
+        int callerIndex = -1;
+        for (int i = stack.size() - 1; i >= 0; i--) {
+            if (stack.get(i).fKey.equals(callerKey)) {
+                callerIndex = i;
+                break;
+            }
+        }
         int pops;
         if (callerIndex >= 0) {
             // Everything above the caller has returned
@@ -58,12 +98,14 @@ public final class FtraceFunctionSampler {
         } else {
             // The caller is unknown, start over from it
             pops = stack.size();
-            pushed.add(caller);
+            pushed.add(callerName);
         }
         stack.subList(stack.size() - pops, stack.size()).clear();
-        stack.addAll(pushed);
-        stack.add(callee);
-        pushed.add(callee);
+        if (callerIndex < 0) {
+            stack.add(new Frame(callerKey, callerName));
+        }
+        stack.add(new Frame(calleeKey, calleeName));
+        pushed.add(calleeName);
         return pops;
     }
 
@@ -72,10 +114,16 @@ public final class FtraceFunctionSampler {
      *
      * @param tid
      *            The thread id
-     * @return a copy of the stack
+     * @return a copy of the stack, as function names
      */
     public List<String> getStack(long tid) {
-        List<String> stack = fStacks.get(tid);
-        return stack == null ? new ArrayList<>() : new ArrayList<>(stack);
+        List<Frame> stack = fStacks.get(tid);
+        List<String> names = new ArrayList<>();
+        if (stack != null) {
+            for (Frame frame : stack) {
+                names.add(frame.fName);
+            }
+        }
+        return names;
     }
 }

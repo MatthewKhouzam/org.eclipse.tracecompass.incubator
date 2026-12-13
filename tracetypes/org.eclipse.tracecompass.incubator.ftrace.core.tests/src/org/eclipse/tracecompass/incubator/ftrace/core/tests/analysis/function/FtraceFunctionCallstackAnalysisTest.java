@@ -111,7 +111,8 @@ public class FtraceFunctionCallstackAnalysisTest {
         ITmfStateSystem ss = getModule().getStateSystem();
         assertNotNull(ss);
         List<Integer> callStacks = ss.getQuarks("Processes", "*", "*", "CallStack"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertEquals(16, callStacks.size());
+        // The idle thread (TID 0) has one call stack per CPU
+        assertEquals(24, callStacks.size());
     }
 
     /**

@@ -60,7 +60,7 @@ public class FtraceFunctionSamplingStateProvider extends CallStackStateProvider 
 
     @Override
     public int getVersion() {
-        return 2;
+        return 3;
     }
 
     @Override
@@ -85,17 +85,25 @@ public class FtraceFunctionSamplingStateProvider extends CallStackStateProvider 
         }
         Integer tid = field.getTid();
         long threadId = tid == null ? pid : tid;
+        // The idle threads of all the CPUs have the TID 0, keep their stacks separate
+        Integer cpu = field.getCpu();
+        boolean idle = threadId == 0;
+        long stackId = idle ? -1L - cpu : threadId;
+        String threadName = idle ? "idle-" + cpu : Long.toString(threadId); //$NON-NLS-1$
 
         ITmfStateSystemBuilder ss = checkNotNull(getStateSystemBuilder());
         long timestamp = event.getTimestamp().toNanos();
 
         int processQuark = ss.getQuarkAbsoluteAndAdd(PROCESSES, Integer.toString(pid));
         ss.updateOngoingState(TmfStateValue.newValueInt(pid), processQuark);
-        int threadQuark = ss.getQuarkRelativeAndAdd(processQuark, Long.toString(threadId));
+        int threadQuark = ss.getQuarkRelativeAndAdd(processQuark, threadName);
         ss.updateOngoingState(TmfStateValue.newValueLong(threadId), threadQuark);
         int callStackQuark = ss.getQuarkRelativeAndAdd(threadQuark, InstrumentedCallStackAnalysis.CALL_STACK);
 
-        int pops = fSampler.sample(threadId, fSymbols.resolveOrHex(parentIp), fSymbols.resolveOrHex(ip), fPushed);
+        // Frames are matched by the start address of their symbol, the name is for display
+        int pops = fSampler.sample(stackId,
+                fSymbols.resolveStart(parentIp), fSymbols.resolveOrHex(parentIp),
+                fSymbols.resolveStart(ip), fSymbols.resolveOrHex(ip), fPushed);
         for (int i = 0; i < pops; i++) {
             ss.popAttribute(timestamp, callStackQuark);
         }

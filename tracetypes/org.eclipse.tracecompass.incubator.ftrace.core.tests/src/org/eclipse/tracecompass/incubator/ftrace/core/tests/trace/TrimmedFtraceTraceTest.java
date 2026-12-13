@@ -44,6 +44,10 @@ public class TrimmedFtraceTraceTest {
         assertTrue(traceFiles.length > 0);
         FtraceTrace ftraceTrace = new TrimmedFtraceTrace();
         for (File f : traceFiles) {
+            if (f.getName().endsWith(".dat")) {
+                // Binary traces are not text traces
+                continue;
+            }
             IStatus status = ftraceTrace.validate(null, f.getAbsolutePath());
 
             assertEquals("trace " + f, 0, status.getSeverity());

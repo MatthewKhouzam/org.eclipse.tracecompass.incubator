@@ -62,6 +62,8 @@ public final class ZstdDecoder {
     private final byte[] fSrc;
     private final byte[] fDst;
     private int fDstPos;
+    /** Output position at the start of the current frame, matches cannot reach before it */
+    private int fFrameStart;
 
     // Per-frame state
     private final int[] fRepeat = new int[3];
@@ -116,7 +118,14 @@ public final class ZstdDecoder {
         while (pos < fSrc.length) {
             int magic = readLE32(fSrc, pos);
             if ((magic & SKIPPABLE_MAGIC_MASK) == SKIPPABLE_MAGIC) {
-                pos += 8 + readLE32(fSrc, pos + 4);
+                if (fSrc.length - pos < 8) {
+                    throw new IOException("Truncated zstd skippable frame header"); //$NON-NLS-1$
+                }
+                long frameSize = readLE32(fSrc, pos + 4) & 0xFFFFFFFFL;
+                if (frameSize > fSrc.length - pos - 8L) {
+                    throw new IOException("Zstd skippable frame is larger than the input"); //$NON-NLS-1$
+                }
+                pos += 8 + (int) frameSize;
             } else if (magic == FRAME_MAGIC) {
                 pos = decodeFrame(pos + 4);
             } else {
@@ -144,6 +153,7 @@ public final class ZstdDecoder {
         int fcsSize = fcsFlag == 0 ? (singleSegment ? 1 : 0) : (1 << fcsFlag);
         pos += fcsSize;
 
+        fFrameStart = fDstPos;
         fRepeat[0] = 1;
         fRepeat[1] = 4;
         fRepeat[2] = 8;
@@ -179,6 +189,9 @@ public final class ZstdDecoder {
             }
         } while (!last);
         if (checksum) {
+            if (fSrc.length - pos < 4) {
+                throw new IOException("Truncated zstd checksum"); //$NON-NLS-1$
+            }
             pos += 4;
         }
         return pos;
@@ -336,7 +349,7 @@ public final class ZstdDecoder {
             copyLiterals(litPos, literalLength);
             litPos += literalLength;
 
-            if (offset > fDstPos || offset <= 0) {
+            if (offset > fDstPos - fFrameStart || offset <= 0) {
                 throw new IOException("Invalid zstd match offset"); //$NON-NLS-1$
             }
             int from = fDstPos - offset;
@@ -354,6 +367,9 @@ public final class ZstdDecoder {
                 mlState = fMlTable.nextState(mlState, in);
                 ofState = fOfTable.nextState(ofState, in);
             }
+        }
+        if (in.overflowed()) {
+            throw new IOException("Zstd sequence bitstream is truncated"); //$NON-NLS-1$
         }
         copyLiterals(litPos, fLiterals.length - litPos);
     }

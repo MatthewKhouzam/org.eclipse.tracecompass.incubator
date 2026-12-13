@@ -115,6 +115,20 @@ public class FtraceFunctionSamplerTest {
     }
 
     /**
+     * Test that functions with the same name at different addresses are
+     * different frames
+     */
+    @Test
+    public void testSameNameDifferentAddress() {
+        FtraceFunctionSampler sampler = new FtraceFunctionSampler();
+        List<String> pushed = new ArrayList<>();
+        sampler.sample(1, 0x1000L, "foo", 0x2000L, "foo", pushed);
+        // The second foo returns: its caller is the first foo, not the second one
+        assertEquals(1, sampler.sample(1, 0x1000L, "foo", 0x3000L, "bar", pushed));
+        assertEquals(Arrays.asList("foo", "bar"), sampler.getStack(1));
+    }
+
+    /**
      * Test the sampling of the events of the version 7 trace. Without the
      * exit events, the stack of a thread has to follow the calls shown by
      * trace-cmd report: do_syscall_64 calls __x64_sys_execve that calls
@@ -141,7 +155,7 @@ public class FtraceFunctionSamplerTest {
                 }
                 long ip = toLong(event.getFields().get("ip"));
                 long parentIp = toLong(event.getFields().get("parent_ip"));
-                sampler.sample(TID, symbols.resolveOrHex(parentIp), symbols.resolveOrHex(ip), pushed);
+                sampler.sample(TID, symbols.resolveStart(parentIp), symbols.resolveOrHex(parentIp), symbols.resolveStart(ip), symbols.resolveOrHex(ip), pushed);
                 if (stackAtWalk == null && "arch_stack_walk".equals(symbols.resolve(ip))) {
                     stackAtWalk = sampler.getStack(TID);
                 }

@@ -39,6 +39,7 @@ final class BinaryFTraceV7Mapping extends BinaryFTraceFileMapping {
 
     /** Memory budget of the decompressed chunks kept in memory */
     private static final long CACHE_BUDGET = 64L << 20;
+    private static final long MAX_CACHE_BUDGET = 256L << 20;
 
     /**
      * The data of a CPU
@@ -139,8 +140,27 @@ final class BinaryFTraceV7Mapping extends BinaryFTraceFileMapping {
         fHeader = header;
         fRegions = regions.toArray(new CpuRegion[0]);
         // Every CPU is read at the same time when the events are merged
-        fCacheBudget = Math.max(CACHE_BUDGET, 2 * maxChunkSize * fRegions.length);
+        // Every CPU is read at the same time when the events are merged, but the
+        // cache has a hard limit, whatever the number of CPUs
+        fCacheBudget = Math.max(2 * maxChunkSize, Math.min(MAX_CACHE_BUDGET, Math.max(CACHE_BUDGET, 2 * maxChunkSize * fRegions.length)));
         fOrder = order;
+    }
+
+    /**
+     * Release the decompressed chunks that are held
+     */
+    void releaseCache() {
+        synchronized (fCache) {
+            fCache.clear();
+            fCacheSize = 0;
+        }
+        fLast = new Held(-1, new byte[0]);
+    }
+
+    private void checkRange(long index, long count) {
+        if (index < 0 || count < 0 || index > length() - count) {
+            throw new IndexOutOfBoundsException("Read of " + count + " bytes at " + index + " is outside the file of " + length() + " bytes"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        }
     }
 
     @Override
@@ -155,6 +175,7 @@ final class BinaryFTraceV7Mapping extends BinaryFTraceFileMapping {
 
     @Override
     public byte getByte(long index) {
+        checkRange(index, 1);
         if (index < fHeader.length) {
             return fHeader[(int) index];
         }
@@ -204,6 +225,7 @@ final class BinaryFTraceV7Mapping extends BinaryFTraceFileMapping {
      * of the pages, is read as zeros.
      */
     private void copy(long start, byte[] dst, int length) {
+        checkRange(start, length);
         long index = start;
         int done = 0;
         while (done < length) {

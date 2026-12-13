@@ -113,6 +113,26 @@ public final class FtraceSymbolTable {
     }
 
     /**
+     * Get the canonical identity of an address: the start address of the symbol
+     * that contains it, so that any address inside a function (for example the
+     * return address given by parent_ip) gives the same identity. Functions
+     * that have the same name but different addresses have different
+     * identities.
+     *
+     * @param address
+     *            The (unsigned) address
+     * @return The start address of the symbol, or the address itself if it is
+     *         below all the symbols
+     */
+    public long resolveStart(long address) {
+        int index = Arrays.binarySearch(fKeys, address ^ Long.MIN_VALUE);
+        if (index < 0) {
+            index = -index - 2;
+        }
+        return index < 0 ? address : fKeys[index] ^ Long.MIN_VALUE;
+    }
+
+    /**
      * Resolve an address to a name, or to its hexadecimal representation if it
      * is not known.
      *

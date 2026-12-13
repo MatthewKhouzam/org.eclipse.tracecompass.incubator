@@ -157,7 +157,28 @@ public class BinaryFTraceCPUPageIterator implements Closeable {
          * payload.
          **/
         while (readSuccess && (fCurrentTypeLen == fFileHeader.getHeaderEventInfo().getTimeStampTypeLen() ||
-                fCurrentTypeLen == fFileHeader.getHeaderEventInfo().getTimeExtendedTypeLen())) {
+                fCurrentTypeLen == fFileHeader.getHeaderEventInfo().getTimeExtendedTypeLen() ||
+                isDiscardedEvent())) {
+            if (isDiscardedEvent()) {
+                // A discarded event: its time delta still counts for the
+                // events that follow, skip the whole record
+                fCurrentTimeStamp += fCurrentTimeDelta;
+                BinaryFTraceByteBuffer buffer = fBuffer;
+                if (buffer != null) {
+                    buffer.movePointerToOffset(fCurrentOffset);
+                    // Like for the custom length events, the length includes the
+                    // size field itself
+                    int skipped = buffer.getNextInt() - 4;
+                    if (skipped < 0) {
+                        // Corrupted length, nothing more can be read in this page
+                        fCurrentOffset = fLimit;
+                        return;
+                    }
+                    fCurrentOffset += 4 + skipped;
+                }
+                readSuccess = readNextEventHeader();
+                continue;
+            }
             // We found an absolute time stamp so we need to update the current
             // time stamp
             updateTimeStamp();
@@ -195,6 +216,15 @@ public class BinaryFTraceCPUPageIterator implements Closeable {
             updateTimeStamp(); // Again we update the time stamp in case we have
                                // an extended timestamp event
         }
+    }
+
+    /**
+     * A padding record with a non-zero time delta is a discarded event, that is
+     * followed by other events in the page. A padding record with a zero time
+     * delta is the padding at the end of the page.
+     */
+    private boolean isDiscardedEvent() {
+        return fCurrentTypeLen == fFileHeader.getHeaderEventInfo().getPaddingTypeLen() && fCurrentTimeDelta != 0;
     }
 
     /**

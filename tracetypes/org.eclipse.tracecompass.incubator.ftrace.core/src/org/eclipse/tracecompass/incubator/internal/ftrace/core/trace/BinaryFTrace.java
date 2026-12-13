@@ -30,6 +30,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.tracecompass.incubator.internal.ftrace.core.Activator;
 import org.eclipse.tracecompass.incubator.internal.ftrace.core.analysis.function.FtraceSymbolTable;
 import org.eclipse.tracecompass.incubator.internal.ftrace.core.binary.header.BinaryFTraceEventFormat;
+import org.eclipse.tracecompass.incubator.internal.ftrace.core.binary.header.BinaryFTraceEventSystem;
 import org.eclipse.tracecompass.incubator.internal.ftrace.core.binary.header.BinaryFTraceHeaderInfo;
 import org.eclipse.tracecompass.incubator.internal.ftrace.core.binary.header.BinaryFTraceVersionHeader;
 import org.eclipse.tracecompass.incubator.internal.ftrace.core.binary.parser.BinaryFTraceFileParser;
@@ -107,8 +108,20 @@ public class BinaryFTrace extends GenericFtrace implements ITmfPropertiesProvide
         fStrategy = getStrategy(file);
 
         if (fStrategy != null) {
-            fStrategy.initTrace(path);
-        } else {
+            try {
+                fStrategy.initTrace(path);
+            } catch (TmfTraceException e) {
+                if (!(fStrategy instanceof BinaryFTraceV7Strategy)) {
+                    throw e;
+                }
+                // The native reader cannot open this version 7 file (for
+                // example another compression), use trace-cmd
+                Activator.getInstance().logInfo("Cannot open the version 7 file natively, using trace-cmd: " + e.getMessage()); //$NON-NLS-1$
+                fStrategy.dispose();
+                fStrategy = null;
+            }
+        }
+        if (fStrategy == null) {
             String dir = TmfTraceManager.getSupplementaryFileDir(this);
             if (!new File(dir).exists()) {
                 throw new TmfTraceException("Could not create temporary folder " + dir); //$NON-NLS-1$
@@ -210,6 +223,13 @@ public class BinaryFTrace extends GenericFtrace implements ITmfPropertiesProvide
         for (BinaryFTraceEventFormat format : header.getFTraceEventFormats().values()) {
             if (eventName.equals(format.getEventName())) {
                 return true;
+            }
+        }
+        for (BinaryFTraceEventSystem system : header.getEventSystems()) {
+            for (BinaryFTraceEventFormat format : system.getMapEventFormat().values()) {
+                if (eventName.equals(format.getEventName())) {
+                    return true;
+                }
             }
         }
         return false;

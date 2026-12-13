@@ -79,6 +79,11 @@ public final class BinaryFTraceV7Parser extends AbstractBinaryFTraceFileParser {
     /** Options below this value are carried to the version 6 file */
     private static final int FIRST_SECTION_OFFSET_OPTION = 16;
 
+    /** The highest number of CPUs supported */
+    private static final int MAX_CPUS = 1 << 16;
+    /** The biggest decompressed size supported for a chunk, to avoid exhausting the heap on corrupted files */
+    private static final int MAX_CHUNK_SIZE = 256 << 20;
+
     private static final int SECTION_HEADER_SIZE = 16;
     private static final int FLAG_COMPRESSED = 1;
 
@@ -151,7 +156,11 @@ public final class BinaryFTraceV7Parser extends AbstractBinaryFTraceFileParser {
     public static BinaryFTraceHeaderInfo parse(Path source) throws IOException {
         try {
             BinaryFTraceV7Parser parser = new BinaryFTraceV7Parser(source);
-            return BinaryFTraceFileParser.parse(source.toString(), parser.createMapping());
+            BinaryFTraceV7Mapping mapping = parser.createMapping();
+            BinaryFTraceHeaderInfo info = BinaryFTraceFileParser.parse(source.toString(), mapping);
+            // The scan of the page headers decoded chunks that are not needed yet
+            mapping.releaseCache();
+            return info;
         } catch (TmfTraceException e) {
             throw new IOException(e.getMessage(), e);
         }
@@ -202,6 +211,7 @@ public final class BinaryFTraceV7Parser extends AbstractBinaryFTraceFileParser {
         List<CpuData> cpus = null;
         boolean bufferCompressed = false;
         long cpuCountOption = -1;
+        List<BufferOption> namedBuffers = new ArrayList<>();
         for (Option option : options) {
             if (option.fType == OPTION_CPUCOUNT && option.fData.length >= 4) {
                 cpuCountOption = ByteBuffer.wrap(option.fData).order(fOrder).getInt() & 0xFFFFFFFFL;
@@ -210,6 +220,16 @@ public final class BinaryFTraceV7Parser extends AbstractBinaryFTraceFileParser {
                 if (buffer.fName.isEmpty()) {
                     cpus = buffer.fCpus;
                     bufferCompressed = isCompressedBufferSection(sections, buffer.fSectionOffset);
+                } else {
+                    namedBuffers.add(buffer);
+                }
+            }
+        }
+        for (BufferOption named : namedBuffers) {
+            for (CpuData cpu : named.fCpus) {
+                if (cpu.fSize > 0) {
+                    // Do not silently open only a part of the trace
+                    throw new IOException("The trace has events in the named buffer '" + named.fName + "', which is not supported"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
             }
         }
@@ -220,8 +240,18 @@ public final class BinaryFTraceV7Parser extends AbstractBinaryFTraceFileParser {
             cpu.fDecompressedSize = bufferCompressed ? loadChunks(cpu) : cpu.fSize;
         }
 
+        if (cpuCountOption > MAX_CPUS) {
+            throw new IOException("Unsupported number of CPUs: " + cpuCountOption); //$NON-NLS-1$
+        }
         int maxCpu = -1;
         for (CpuData cpu : cpus) {
+            if (cpu.fCpu < 0 || cpu.fCpu >= MAX_CPUS) {
+                throw new IOException("Unsupported CPU id: " + cpu.fCpu); //$NON-NLS-1$
+            }
+            // The pages are reconstructed from the size, it has to be a whole number of pages
+            if (cpu.fDecompressedSize % fPageSize != 0) {
+                throw new IOException("The size of the data of CPU " + cpu.fCpu + " is not a multiple of the page size"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
             maxCpu = Math.max(maxCpu, cpu.fCpu);
         }
         int cpuCount = (int) Math.max(maxCpu + 1, Math.max(cpuCountOption, 0));
@@ -345,10 +375,16 @@ public final class BinaryFTraceV7Parser extends AbstractBinaryFTraceFileParser {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         long pos = section.fDataOffset;
         long end = section.fDataOffset + section.fSize;
-        while (pos + 8 <= end) {
+        while (pos < end) {
+            if (end - pos < 8) {
+                throw new IOException("Incomplete compressed chunk header at offset " + pos); //$NON-NLS-1$
+            }
             fBuffer.movePointerToOffset(pos);
             int compressedSize = fBuffer.getNextInt();
             int size = fBuffer.getNextInt();
+            if (compressedSize < 0 || compressedSize > end - pos - 8) {
+                throw new IOException("Invalid compressed chunk size at offset " + pos); //$NON-NLS-1$
+            }
             out.write(readChunk(pos + 8, compressedSize, size));
             pos += 8 + (long) compressedSize;
         }
@@ -356,8 +392,11 @@ public final class BinaryFTraceV7Parser extends AbstractBinaryFTraceFileParser {
     }
 
     private byte[] readChunk(long offset, int compressedSize, int size) throws IOException {
-        if (offset + compressedSize > fFileLength) {
+        if (compressedSize < 0 || offset + compressedSize > fFileLength) {
             throw new IOException("Invalid compressed chunk size at offset " + offset); //$NON-NLS-1$
+        }
+        if (size < 0 || size > MAX_CHUNK_SIZE) {
+            throw new IOException("Unsupported decompressed chunk size at offset " + offset + ": " + size); //$NON-NLS-1$ //$NON-NLS-2$
         }
         fBuffer.movePointerToOffset(offset);
         byte[] compressed = fBuffer.getNextBytes(compressedSize);
@@ -469,6 +508,9 @@ public final class BinaryFTraceV7Parser extends AbstractBinaryFTraceFileParser {
             int size = fBuffer.getNextInt();
             if (compressedSize < 0 || pos + 8 + compressedSize > end) {
                 throw new EOFException("Truncated compressed CPU data for CPU " + cpu.fCpu); //$NON-NLS-1$
+            }
+            if (size < 0 || size > MAX_CHUNK_SIZE) {
+                throw new IOException("Unsupported decompressed chunk size for CPU " + cpu.fCpu + ": " + size); //$NON-NLS-1$ //$NON-NLS-2$
             }
             visitor.visit(pos, compressedSize, size);
             pos += 8 + (long) compressedSize;

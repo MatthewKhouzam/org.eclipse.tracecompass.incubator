@@ -73,7 +73,7 @@ public class BinaryFTraceIteratorHelper {
         }
 
         // If the host machine is in Big endian
-        return (value & TYPE_LENGTH_MASK_BIG) >> TYPE_LENGTH_SHIFT_BIG;
+        return (value & TYPE_LENGTH_MASK_BIG) >>> TYPE_LENGTH_SHIFT_BIG;
     }
 
     /**
